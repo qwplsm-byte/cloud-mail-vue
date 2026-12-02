@@ -529,6 +529,35 @@ function voiceName(action) {
   return `爱蜜莉雅-${label || '语音'}.mp3`
 }
 
+// 同一时间只放一条，点整块卡片即可播放/暂停
+let currentVoiceAudio = null
+
+function toggleVoice(voice, event) {
+  const el = event.currentTarget && event.currentTarget.querySelector('audio')
+  if (!el) return
+  if (el.paused) {
+    if (currentVoiceAudio && currentVoiceAudio !== el) currentVoiceAudio.pause()
+    currentVoiceAudio = el
+    voice.playing = true
+    el.play().catch(() => { voice.playing = false })
+  } else {
+    el.pause()
+  }
+}
+
+function onVoiceMeta(voice, event) {
+  const duration = event.target.duration
+  if (isFinite(duration) && duration > 0) voice.duration = Math.round(duration)
+}
+
+function onVoicePause(voice) {
+  voice.playing = false
+}
+
+function voiceDuration(voice) {
+  return voice.duration ? voice.duration + 's' : '--'
+}
+
 async function downloadVoice(action) {
   try {
     toast('开始下载…')
@@ -880,13 +909,23 @@ async function saveProfile() {
             </div>
           </template>
           {{ m.content }}
-          <div v-for="(v, vi) in voiceActions(m)" :key="'voice-' + vi" class="voice-card">
+          <div v-for="(v, vi) in voiceActions(m)" :key="'voice-' + vi" class="voice-card"
+               :class="{ 'is-playing': v.playing }" @click="toggleVoice(v, $event)">
             <template v-if="v.audioKey">
               <div class="voice-head">
+                <span class="voice-play">
+                  <svg v-if="v.playing" viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+                  <svg v-else viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+                </span>
                 <span class="voice-title">语音消息</span>
-                <button class="voice-dl" @click="downloadVoice(v)">下载</button>
+                <span class="voice-time">{{ voiceDuration(v) }}</span>
+                <button class="voice-dl" @click.stop="downloadVoice(v)">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 20h14"/></svg>
+                </button>
               </div>
-              <audio class="voice-audio" :src="voiceUrl(v)" controls preload="metadata"></audio>
+              <audio :src="voiceUrl(v)" preload="metadata"
+                     @loadedmetadata="onVoiceMeta(v, $event)"
+                     @pause="onVoicePause(v)" @ended="onVoicePause(v)"></audio>
             </template>
             <div v-else class="voice-fail">{{ v.audioError || '这次语音没生成成功，稍后再试试。' }}</div>
           </div>

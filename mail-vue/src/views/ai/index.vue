@@ -94,17 +94,22 @@
                 <div v-if="msg.content" class="bot-reply" :class="msg.error ? 'is-error' : ''">{{ msg.content }}</div>
 
                 <!-- 语音消息: 模型判断该发语音时, 后端已生成好音频, 这里直接播放/下载 -->
-                <div v-for="(voice, vi) in voiceActions(msg)" :key="'voice-' + vi" class="voice-card">
+                <div v-for="(voice, vi) in voiceActions(msg)" :key="'voice-' + vi" class="voice-card"
+                     :class="{ 'is-playing': voice.playing }" @click="toggleVoice(voice, $event)">
                   <template v-if="voice.audioKey">
                     <div class="voice-head">
-                      <Icon icon="mdi:waveform" :width="16" :height="16" />
+                      <span class="voice-play">
+                        <Icon :icon="voice.playing ? 'mdi:pause' : 'mdi:play'" :width="16" :height="16" />
+                      </span>
                       <span class="voice-title">{{ $t('aiVoiceMessage') }}</span>
-                      <a class="voice-dl" :href="voiceUrl(voice)" :download="voiceName(voice)">
-                        <Icon icon="mdi:download" :width="14" :height="14" />
-                        <span>{{ $t('aiVoiceDownload') }}</span>
+                      <span class="voice-time">{{ voiceDuration(voice) }}</span>
+                      <a class="voice-dl" :href="voiceUrl(voice)" :download="voiceName(voice)" @click.stop>
+                        <Icon icon="mdi:download" :width="15" :height="15" />
                       </a>
                     </div>
-                    <audio class="voice-audio" :src="voiceUrl(voice)" controls preload="metadata"></audio>
+                    <audio :src="voiceUrl(voice)" preload="metadata"
+                           @loadedmetadata="onVoiceMeta(voice, $event)"
+                           @pause="onVoicePause(voice)" @ended="onVoicePause(voice)"></audio>
                   </template>
                   <div v-else class="voice-fail">{{ voice.audioError || $t('aiVoiceFail') }}</div>
                 </div>
@@ -1171,6 +1176,35 @@ function voiceUrl(action) {
 function voiceName(action) {
   const label = String(action.text || '语音').slice(0, 10).replace(/[\\/:*?"<>|]/g, '')
   return `爱蜜莉雅-${label || '语音'}.mp3`
+}
+
+//同一时间只放一条, 点整块卡片即可播放/暂停
+let currentVoiceAudio = null
+
+function toggleVoice(voice, event) {
+  const el = event.currentTarget && event.currentTarget.querySelector('audio')
+  if (!el) return
+  if (el.paused) {
+    if (currentVoiceAudio && currentVoiceAudio !== el) currentVoiceAudio.pause()
+    currentVoiceAudio = el
+    voice.playing = true
+    el.play().catch(() => { voice.playing = false })
+  } else {
+    el.pause()
+  }
+}
+
+function onVoiceMeta(voice, event) {
+  const duration = event.target.duration
+  if (isFinite(duration) && duration > 0) voice.duration = Math.round(duration)
+}
+
+function onVoicePause(voice) {
+  voice.playing = false
+}
+
+function voiceDuration(voice) {
+  return voice.duration ? voice.duration + 's' : '--'
 }
 
 //发信发出去就收不回来, 执行前也要再确认一次
@@ -2293,15 +2327,41 @@ function editProfile() {
   border: 1px solid var(--el-border-color);
   border-radius: 12px;
   background: var(--el-bg-color);
-  padding: 10px 12px 12px;
+  padding: 10px 12px;
+  cursor: pointer;
+  transition: background .15s;
+}
+
+.voice-card:hover {
+  background: var(--el-fill-color-light);
+}
+
+.voice-card.is-playing {
+  border-color: var(--el-color-primary);
+}
+
+.voice-card audio {
+  display: none;
 }
 
 .voice-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   font-size: 13px;
   color: var(--el-text-color-primary);
+}
+
+.voice-play {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--el-color-primary);
+  color: #fff;
 }
 
 .voice-title {
@@ -2309,19 +2369,19 @@ function editProfile() {
   font-weight: 600;
 }
 
+.voice-time {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 .voice-dl {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 12px;
+  justify-content: center;
   color: var(--el-color-primary);
   text-decoration: none;
-}
-
-.voice-audio {
-  width: 100%;
-  height: 38px;
-  margin-top: 8px;
+  padding: 2px;
 }
 
 .voice-fail {
