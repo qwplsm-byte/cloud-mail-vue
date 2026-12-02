@@ -106,7 +106,7 @@
                     </div>
                     <audio class="voice-audio" :src="voiceUrl(voice)" controls preload="metadata"></audio>
                   </template>
-                  <div v-else class="voice-fail">{{ $t('aiVoiceFail') }}</div>
+                  <div v-else class="voice-fail">{{ voice.audioError || $t('aiVoiceFail') }}</div>
                 </div>
 
                 <!-- 联网搜索失败时的降级提示 -->

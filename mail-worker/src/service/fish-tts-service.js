@@ -8,7 +8,7 @@ const fishTtsService = {
 
 	//是否具备生成语音的条件: 有 key 且有音色
 	ready(c, voiceId) {
-		return !!(c.env.FISH_API_KEY && (String(voiceId || '').trim() || c.env.FISH_VOICE_ID));
+		return !!(c.env.fish_api_key && (String(voiceId || '').trim() || c.env.fish_voice_id));
 	},
 
 	//返回音频 ArrayBuffer; 失败抛错, 由调用方决定降级方式
@@ -23,12 +23,12 @@ const fishTtsService = {
 			throw new Error('语音内容为空');
 		}
 
-		if (!c.env.FISH_API_KEY) {
+		if (!c.env.fish_api_key) {
 			throw new Error('未配置 Fish Audio API Key');
 		}
 
 		//请求里带的音色优先, 其次是服务器默认音色
-		const referenceId = String(voiceId || c.env.FISH_VOICE_ID || '').trim();
+		const referenceId = String(voiceId || c.env.fish_voice_id || '').trim();
 
 		if (!referenceId) {
 			throw new Error('未配置语音音色ID');
@@ -37,18 +37,16 @@ const fishTtsService = {
 		const resp = await fetch(TTS_URL, {
 			method: 'POST',
 			headers: {
-				Authorization: `Bearer ${c.env.FISH_API_KEY}`,
+				Authorization: `Bearer ${c.env.fish_api_key}`,
 				'Content-Type': 'application/json',
 				//模型名放请求头, 默认用免费的 s2.1-pro-free
-				model: c.env.FISH_TTS_MODEL || 's2.1-pro-free'
+				model: c.env.fish_tts_model || 's2.1-pro-free'
 			},
 			body: JSON.stringify({
 				text: content,
 				reference_id: referenceId,
 				format: 'mp3',
-				mp3_bitrate: 128,
-				latency: 'normal',
-				normalize: true
+				mp3_bitrate: 128
 			})
 		});
 

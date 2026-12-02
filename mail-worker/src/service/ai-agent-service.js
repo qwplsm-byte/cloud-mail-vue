@@ -340,9 +340,11 @@ const aiAgentService = {
 			return actions;
 		}
 
-		//没配 key 或音色时直接丢掉, 前端不会出现一个永远失败的语音条
+		//没配 key 或音色时保留一条带原因的语音条, 免得用户只看到"发不出来"却不知道缺什么
 		if (!fishTtsService.ready(c, voiceId)) {
-			return actions.filter(item => item.type !== SEND_VOICE_TYPE);
+			const [voice] = voices;
+			voice.audioError = '语音未配置: 缺少 Fish API Key 或音色ID';
+			return actions.filter(item => item.type !== SEND_VOICE_TYPE || item === voice);
 		}
 
 		//一次只保留一条语音
@@ -356,7 +358,7 @@ const aiAgentService = {
 			voice.audioKey = key;
 		} catch (e) {
 			console.warn(`AI 语音生成失败: ${e?.message || e}`);
-			voice.audioError = true;
+			voice.audioError = String(e?.message || '语音生成失败').slice(0, 100);
 		}
 
 		return kept;

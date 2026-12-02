@@ -888,7 +888,7 @@ async function saveProfile() {
               </div>
               <audio class="voice-audio" :src="voiceUrl(v)" controls preload="metadata"></audio>
             </template>
-            <div v-else class="voice-fail">这次语音没生成成功，稍后再试试。</div>
+            <div v-else class="voice-fail">{{ v.audioError || '这次语音没生成成功，稍后再试试。' }}</div>
           </div>
           <div v-if="opActions(m).length && !m.executed" class="actions">
             <div v-for="(a, i) in opActions(m)" :key="i" class="act">
