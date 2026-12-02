@@ -374,7 +374,6 @@ async function mount() {
     }
 
     installModelHooks(live2d)
-    enableStates(live2d)
     //状态按需加载, 不阻塞首帧
     loadStates(live2d).catch(() => {
     })
@@ -384,6 +383,8 @@ async function mount() {
     baseWidth = Math.max(live2d.width, 1)
     baseHeight = Math.max(live2d.height, 1)
     model = live2d
+    //必须在 model 赋值之后启动: 待机循环首句会校验 model === live2d, 提前调用会直接返回导致永不循环
+    enableStates(live2d)
     fit()
 
     if (hostRef.value && !observer) {
