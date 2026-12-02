@@ -1169,7 +1169,8 @@ function voiceUrl(action) {
 }
 
 function voiceName(action) {
-  return `爱蜜莉雅-${(action.text || '语音').slice(0, 10)}.mp3`
+  const label = String(action.text || '语音').slice(0, 10).replace(/[\\/:*?"<>|]/g, '')
+  return `爱蜜莉雅-${label || '语音'}.mp3`
 }
 
 //发信发出去就收不回来, 执行前也要再确认一次

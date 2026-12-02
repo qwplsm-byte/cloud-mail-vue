@@ -525,7 +525,8 @@ function voiceUrl(action) {
 }
 
 function voiceName(action) {
-  return `爱蜜莉雅-${String(action.text || '语音').slice(0, 10)}.mp3`
+  const label = String(action.text || '语音').slice(0, 10).replace(/[\\/:*?"<>|]/g, '')
+  return `爱蜜莉雅-${label || '语音'}.mp3`
 }
 
 async function downloadVoice(action) {
