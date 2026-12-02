@@ -2,10 +2,12 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   aiAssistant, aiExecute, aiThinking, aiChatHistory, aiChatSave, aiChatClear,
-  aiMemory, aiMemorySave, aiMemoryRemove, aiMemoryClear, aiMemorySaveProfile
+  aiMemory, aiMemorySave, aiMemoryRemove, aiMemoryClear, aiMemorySaveProfile, ossFile
 } from '../api/index.js'
+import { apiBase } from '../api/http.js'
 import { registerBack, unregisterBack } from '../utils/back.js'
 import { toast } from '../toast.js'
+import { saveBlob } from '../utils/file.js'
 import { confirmDialog, pickDialog } from '../ui/dialog.js'
 import Live2DView from '../components/Live2DView.vue'
 import {
@@ -56,6 +58,8 @@ const webSearch = ref(false)
 const searchOpen = ref(false)
 const searchEngine = ref('auto')
 const searchEndpoint = ref('')
+// Fish Audio 音色 ID，填了才会发语音
+const voiceId = ref('')
 const attachments = ref([])
 const fileRef = ref(null)
 
@@ -89,6 +93,17 @@ function loadPrefs() {
   try {
     const lv = localStorage.getItem('ai_thinking_level')
     if (lv) thinking.value = lv
+  } catch (e) { /* 忽略 */ }
+  try {
+    voiceId.value = String(localStorage.getItem('ai_voice_id') || '').trim()
+  } catch (e) { /* 忽略 */ }
+}
+
+function saveVoicePref() {
+  const value = voiceId.value.trim()
+  voiceId.value = value
+  try {
+    localStorage.setItem('ai_voice_id', value)
   } catch (e) { /* 忽略 */ }
 }
 
@@ -490,6 +505,39 @@ function removeAttachment(i) {
   attachments.value.splice(i, 1)
 }
 
+/* ---------------- 语音消息 ---------------- */
+
+// 语音不是待执行的邮件操作：从计划里拆出来，单独作为语音消息展示
+function isVoiceAction(action) {
+  return action && action.type === 'sendVoice'
+}
+
+function opActions(msg) {
+  return (msg.actions || []).filter(action => !isVoiceAction(action))
+}
+
+function voiceActions(msg) {
+  return (msg.actions || []).filter(action => isVoiceAction(action))
+}
+
+function voiceUrl(action) {
+  return action && action.audioKey ? apiBase() + '/oss/' + action.audioKey : ''
+}
+
+function voiceName(action) {
+  return `爱蜜莉雅-${String(action.text || '语音').slice(0, 10)}.mp3`
+}
+
+async function downloadVoice(action) {
+  try {
+    toast('开始下载…')
+    const blob = await ossFile(action.audioKey)
+    saveBlob(voiceName(action), blob)
+  } catch (e) {
+    toast('下载失败')
+  }
+}
+
 /* ---------------- 发送 ---------------- */
 
 async function send() {
@@ -498,6 +546,7 @@ async function send() {
   if ((!text && !files.length) || busy.value) return
 
   const history = historyPayload()
+  saveVoicePref()
   messages.value.push({ id: uid(), role: 'user', content: text, attachments: files, status: 'done' })
   input.value = ''
   attachments.value = []
@@ -517,15 +566,18 @@ async function send() {
       webSearch: webSearch.value,
       searchEngine: searchEngine.value,
       searchEndpoint: searchEndpoint.value.trim(),
-      attachments: files
+      attachments: files,
+      voiceId: voiceId.value
     })
     placeholder.content = (data && data.reply) || '（空回复）'
     placeholder.actions = (data && data.actions) || []
     placeholder.sources = (data && data.sources) || []
     placeholder.searchFailed = !!data?.searchFailed
-    placeholder.status = placeholder.actions.length ? 'pending' : 'done'
+    //语音已经生成好，不需要再确认执行
+    const ops = opActions(placeholder)
+    placeholder.status = ops.length ? 'pending' : 'done'
     //有操作计划时戴单片眼镜装懂, 普通回答换个好脸色
-    if (placeholder.actions.length) {
+    if (ops.length) {
       live2dHold('单片眼镜')
     } else {
       live2dReact(HAPPY_STATES)
@@ -827,8 +879,18 @@ async function saveProfile() {
             </div>
           </template>
           {{ m.content }}
-          <div v-if="m.actions && m.actions.length && !m.executed" class="actions">
-            <div v-for="(a, i) in m.actions" :key="i" class="act">
+          <div v-for="(v, vi) in voiceActions(m)" :key="'voice-' + vi" class="voice-card">
+            <template v-if="v.audioKey">
+              <div class="voice-head">
+                <span class="voice-title">语音消息</span>
+                <button class="voice-dl" @click="downloadVoice(v)">下载</button>
+              </div>
+              <audio class="voice-audio" :src="voiceUrl(v)" controls preload="metadata"></audio>
+            </template>
+            <div v-else class="voice-fail">这次语音没生成成功，稍后再试试。</div>
+          </div>
+          <div v-if="opActions(m).length && !m.executed" class="actions">
+            <div v-for="(a, i) in opActions(m)" :key="i" class="act">
               <span>{{ a.description || a.type }}</span>
               <button class="go" :disabled="m.executing || m.error" @click="run(m, a)">
                 {{ m.executing ? '执行中…' : '执行' }}
@@ -885,7 +947,7 @@ async function saveProfile() {
     <section v-if="searchOpen" class="sheet-mask" @click.self="searchOpen = false">
       <div class="sheet">
         <div class="sheet-bar">
-          <b>联网搜索设置</b>
+          <b>搜索与语音设置</b>
           <button class="x" @click="searchOpen = false">完成</button>
         </div>
         <div class="sheet-scroll">
@@ -904,7 +966,11 @@ async function saveProfile() {
             <label>SearXNG 实例地址</label>
             <input v-model="searchEndpoint" placeholder="https://searx.example.com" @change="saveSearchPref" />
           </div>
-          <div class="hint">搜索来源按设备保存；开启后本次提问会先联网检索再回答。</div>
+          <div class="form-field">
+            <label>语音音色 ID</label>
+            <input v-model="voiceId" placeholder="Fish Audio 声音页的 reference_id" @change="saveVoicePref" />
+          </div>
+          <div class="hint">搜索来源按设备保存；填了音色后，你让她发语音时她会发一条可播放、可下载的语音消息。</div>
         </div>
       </div>
     </section>

@@ -12,7 +12,8 @@ export function aiAssistantPlan(
     searchEngine = 'auto',
     searchEndpoint = '',
     attachments = [],
-    thinking = ''
+    thinking = '',
+    voiceId = ''
 ) {
     return http.post('/ai/assistant', {
         prompt,
@@ -21,7 +22,9 @@ export function aiAssistantPlan(
         searchEngine,
         searchEndpoint,
         attachments,
-        thinking
+        thinking,
+        //用户在 AI 助手里填的 Fish Audio 音色, 决定这轮要不要/用哪个声音发语音
+        voiceId
     }, {
         timeout: 100 * 1000,
         noMsg: true

@@ -8,6 +8,8 @@ const constant = {
 	DRIVE_PREFIX: 'drive/',
 	BACKGROUND_PREFIX: 'static/background/',
 	LAYOUT_BACKGROUND_PREFIX: 'static/layout-background/',
+	//AI 语音回复的音频放这里, 与附件/网盘共用一个桶
+	VOICE_PREFIX: 'voice/',
 	ADMIN_ROLE: {
 		name: 'admin',
 		sendCount: 0,

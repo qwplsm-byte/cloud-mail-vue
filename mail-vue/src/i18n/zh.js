@@ -525,6 +525,13 @@ const zh = {
     aiSearchEndpoint: 'SearXNG 实例地址',
     aiSearchEndpointTip: '填支持 JSON 输出的实例，如 https://searx.example.com',
     aiSearchEngineTip: '所选引擎无结果时会自动回退到其它引擎，不需要 Key。',
+    //语音回复: 音色来自 Fish Audio 的声音页面
+    aiVoiceId: '语音音色 ID',
+    aiVoiceIdPlaceholder: '粘贴 Fish Audio 声音页里的 reference_id',
+    aiVoiceIdTip: '填了之后爱蜜莉雅就能在你要求时发语音；她发的语音可直接播放和下载。',
+    aiVoiceMessage: '语音消息',
+    aiVoiceDownload: '下载',
+    aiVoiceFail: '这次语音没生成成功，稍后再试试。',
     //思考等级: 只对支持的模型展示
     aiThinking: '思考等级',
     aiThinkingOff: '关闭',

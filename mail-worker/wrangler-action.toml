@@ -49,6 +49,9 @@ domain = "${DOMAIN}"
 admin = "${ADMIN}"
 jwt_secret = "${JWT_SECRET}"
 project_link = "${PROJECT_LINK}"
+fish_api_key = "${FISH_API_KEY}"
+fish_voice_id = "${FISH_VOICE_ID}"
+fish_tts_model = "${FISH_TTS_MODEL}"
 
 [build]
 command = "pnpm --prefix ../mail-vue install && pnpm --prefix ../mail-vue run build"

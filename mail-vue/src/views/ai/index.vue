@@ -93,6 +93,22 @@
               <template v-else>
                 <div v-if="msg.content" class="bot-reply" :class="msg.error ? 'is-error' : ''">{{ msg.content }}</div>
 
+                <!-- 语音消息: 模型判断该发语音时, 后端已生成好音频, 这里直接播放/下载 -->
+                <div v-for="(voice, vi) in voiceActions(msg)" :key="'voice-' + vi" class="voice-card">
+                  <template v-if="voice.audioKey">
+                    <div class="voice-head">
+                      <Icon icon="mdi:waveform" :width="16" :height="16" />
+                      <span class="voice-title">{{ $t('aiVoiceMessage') }}</span>
+                      <a class="voice-dl" :href="voiceUrl(voice)" :download="voiceName(voice)">
+                        <Icon icon="mdi:download" :width="14" :height="14" />
+                        <span>{{ $t('aiVoiceDownload') }}</span>
+                      </a>
+                    </div>
+                    <audio class="voice-audio" :src="voiceUrl(voice)" controls preload="metadata"></audio>
+                  </template>
+                  <div v-else class="voice-fail">{{ $t('aiVoiceFail') }}</div>
+                </div>
+
                 <!-- 联网搜索失败时的降级提示 -->
                 <div v-if="msg.searchFailed" class="search-fail">
                   <Icon icon="mdi:alert-outline" :width="15" :height="15" />
@@ -114,14 +130,14 @@
                 </div>
 
                 <!-- 操作计划 -->
-                <div v-if="msg.plan && msg.plan.length" class="plan-card">
+                <div v-if="opActions(msg).length" class="plan-card">
                   <div class="plan-head">
                     <Icon icon="mdi:clipboard-list-outline" :width="16" :height="16" />
                     <span>{{ $t('aiPlanTitle') }}</span>
                   </div>
 
                   <div class="plan-actions">
-                    <div v-for="(action, index) in msg.plan" :key="index" class="plan-action">
+                    <div v-for="(action, index) in opActions(msg)" :key="index" class="plan-action">
                       <div class="action-top">
                         <span class="action-icon" :class="action.type">
                           <Icon :icon="actionIcon(action.type)" :width="16" :height="16" />
@@ -280,6 +296,12 @@
               <div class="set-tip">{{ $t('aiSearchEndpointTip') }}</div>
             </template>
             <div v-else class="set-tip">{{ $t('aiSearchEngineTip') }}</div>
+
+            <!-- 语音音色: 填了 Fish Audio 的 reference_id 才会发语音 -->
+            <div class="set-label">{{ $t('aiVoiceId') }}</div>
+            <el-input v-model="voiceId" size="small" :placeholder="$t('aiVoiceIdPlaceholder')"
+                      @change="saveVoicePref"/>
+            <div class="set-tip">{{ $t('aiVoiceIdTip') }}</div>
           </div>
         </el-popover>
       </div>
@@ -748,6 +770,28 @@ function saveSearchPref() {
   }
 }
 
+//语音音色: Fish Audio 声音页里的 reference_id, 按设备保存; 留空时不会发语音
+const VOICE_KEY = 'ai_voice_id'
+const voiceId = ref(loadVoiceId())
+
+function loadVoiceId() {
+  try {
+    return String(localStorage.getItem(VOICE_KEY) || '').trim()
+  } catch (e) {
+    return ''
+  }
+}
+
+function saveVoicePref() {
+  const value = voiceId.value.trim()
+  voiceId.value = value
+  try {
+    localStorage.setItem(VOICE_KEY, value)
+  } catch (e) {
+    //忽略隐私模式/超出配额导致的写入失败
+  }
+}
+
 //思考等级: 后端确认当前模型支持才展示入口; 选择结果按设备保存, 换模型后若档位不合法自动回落
 const THINKING_KEY = 'ai_thinking_level'
 const THINKING_LABELS = {off: 'aiThinkingOff', low: 'aiThinkingLow', medium: 'aiThinkingMedium', high: 'aiThinkingHigh'}
@@ -1106,6 +1150,28 @@ function hasDelete(plan) {
   return plan.some(action => action.type === 'delete' || isDeleteTarget(action.type))
 }
 
+//发语音不是待执行的邮件操作: 从计划里拆出来, 单独作为语音消息展示
+function isVoiceAction(action) {
+  return action && action.type === 'sendVoice'
+}
+
+function opActions(msg) {
+  return (msg.plan || []).filter(action => !isVoiceAction(action))
+}
+
+function voiceActions(msg) {
+  return (msg.plan || []).filter(action => isVoiceAction(action))
+}
+
+//音频存在对象存储, /oss/ 由 worker 直接流式返回, 同源可直接播放
+function voiceUrl(action) {
+  return action && action.audioKey ? '/oss/' + action.audioKey : ''
+}
+
+function voiceName(action) {
+  return `爱蜜莉雅-${(action.text || '语音').slice(0, 10)}.mp3`
+}
+
 //发信发出去就收不回来, 执行前也要再确认一次
 function hasSendMail(plan) {
   return plan.some(action => action.type === 'sendMail')
@@ -1298,6 +1364,7 @@ async function submit(text, files = []) {
   if (useSearch) {
     saveSearchPref()
   }
+  saveVoicePref()
 
   messages.value.push({id: newMsgId(), role: 'user', content: text, attachments: files.length ? files : undefined})
   //必须是响应式对象, 否则请求回来后直接改 bot.xxx 不会触发视图更新和持久化 watch
@@ -1310,15 +1377,17 @@ async function submit(text, files = []) {
   live2dHold('加载')
 
   try {
-    const data = await aiAssistantPlan(text, history, useSearch, searchEngine.value, searchEndpoint.value.trim(), files, thinking.value)
+    const data = await aiAssistantPlan(text, history, useSearch, searchEngine.value, searchEndpoint.value.trim(), files, thinking.value, voiceId.value)
     bot.loading = false
     bot.content = data?.reply || ''
     bot.plan = data?.actions || []
     bot.sources = data?.sources || []
     bot.searchFailed = !!data?.searchFailed
-    bot.status = bot.plan.length ? 'pending' : 'done'
+    //语音消息已经生成好了, 只有真正的邮件操作才需要确认执行
+    const ops = opActions(bot)
+    bot.status = ops.length ? 'pending' : 'done'
     //有操作计划时戴单片眼镜装懂, 普通回答换个好脸色
-    if (bot.plan.length) {
+    if (ops.length) {
       live2dHold('单片眼镜')
     } else {
       live2dReact(HAPPY_STATES)
@@ -1359,7 +1428,7 @@ async function runPlan(msg) {
     }
   }
 
-  const actions = msg.plan.map(action => ({
+  const actions = opActions(msg).map(action => ({
     type: action.type,
     category: action.category,
     count: action.count,
@@ -1394,7 +1463,8 @@ async function runPlan(msg) {
 
 function cancelPlan(msg) {
   msg.status = 'done'
-  msg.plan = []
+  //取消的只是待执行的邮件操作, 已经生成好的语音消息保留
+  msg.plan = voiceActions(msg)
 }
 
 function clearConversation() {
@@ -2215,6 +2285,47 @@ function editProfile() {
     opacity: 1;
     transform: translateY(-2px);
   }
+}
+
+.voice-card {
+  margin-top: 12px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 12px;
+  background: var(--el-bg-color);
+  padding: 10px 12px 12px;
+}
+
+.voice-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--el-text-color-primary);
+}
+
+.voice-title {
+  flex: 1;
+  font-weight: 600;
+}
+
+.voice-dl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--el-color-primary);
+  text-decoration: none;
+}
+
+.voice-audio {
+  width: 100%;
+  height: 38px;
+  margin-top: 8px;
+}
+
+.voice-fail {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
 }
 
 .plan-card {

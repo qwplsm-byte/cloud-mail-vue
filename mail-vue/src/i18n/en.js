@@ -524,6 +524,13 @@ const en = {
     aiSearchEndpoint: 'SearXNG instance URL',
     aiSearchEndpointTip: 'Use an instance with JSON enabled, e.g. https://searx.example.com',
     aiSearchEngineTip: 'If the chosen engine returns nothing it falls back to others. No API key needed.',
+    //Voice reply: voice id comes from the Fish Audio voice page
+    aiVoiceId: 'Voice ID',
+    aiVoiceIdPlaceholder: 'Paste the reference_id from Fish Audio',
+    aiVoiceIdTip: 'Once set, she can send voice messages when you ask. Voice messages can be played and downloaded.',
+    aiVoiceMessage: 'Voice message',
+    aiVoiceDownload: 'Download',
+    aiVoiceFail: 'Voice generation failed, please try again later.',
     //Thinking level (only shown for supported models)
     aiThinking: 'Thinking level',
     aiThinkingOff: 'Off',

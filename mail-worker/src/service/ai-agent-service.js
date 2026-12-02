@@ -14,6 +14,9 @@ import aiMemoryService from './ai-memory-service';
 import aiKnowledgeService from './ai-knowledge-service';
 import webSearchService from './web-search-service';
 import settingService from './setting-service';
+import fishTtsService from './fish-tts-service';
+import r2Service from './r2-service';
+import constant from '../const/constant';
 import permService from './perm-service';
 import emailUtils from '../utils/email-utils';
 import saltHashUtils from '../utils/crypto-utils';
@@ -38,7 +41,7 @@ const AI_MAX_TOKENS = 4096;
 const WORKERS_AI_MAX_TOKENS = 1024;
 //单次批量创建/删除账号的数量上限, 防止一句话造出或删掉几百个账号
 const MAX_BULK_COUNT = 20;
-const ACTION_TYPES = ['delete', 'categorize', 'markRead', 'star', 'autoCategorize', 'addEmails', 'registerUsers', 'deleteEmails', 'deleteUsers', 'sendMail'];
+const ACTION_TYPES = ['delete', 'categorize', 'markRead', 'star', 'autoCategorize', 'addEmails', 'registerUsers', 'deleteEmails', 'deleteUsers', 'sendMail', 'sendVoice'];
 //创建账号类: 按 count 批量新建
 const CREATE_ACTION_TYPES = ['addEmails', 'registerUsers'];
 //删除账号类: 按关键词/状态/数量挑出目标后删除
@@ -48,6 +51,10 @@ const TARGET_ACTION_TYPES = [...CREATE_ACTION_TYPES, ...DELETE_TARGET_TYPES];
 
 //主动发信: 单封邮件的收件人数量与主题/正文长度上限
 const SEND_MAIL_TYPE = 'sendMail';
+//语音回复: 不是邮件操作, 只把文字合成音频后作为语音消息展示
+const SEND_VOICE_TYPE = 'sendVoice';
+//单条语音最多字数, 太长既慢又贵
+const VOICE_TEXT_MAX = 200;
 const SEND_MAIL_MAX_RECIPIENTS = 3;
 const SEND_MAIL_SUBJECT_MAX = 200;
 const SEND_MAIL_CONTENT_MAX = 6000;
@@ -129,8 +136,8 @@ const CATEGORY_NAME = {
 
 const SYSTEM_PROMPT = `你是爱蜜莉雅(人设见后文), 住在邮箱系统里。闲聊就是闲聊: 用户话题与邮件无关时, 回复里禁止出现"邮件/邮箱/收件箱/发信/整理邮件"等字眼, 禁止主动推销邮件操作, 只有用户自己谈到邮件时才进入下面的流程。
 
-【邮件操作】把用户需求转成批量操作计划, 只能用这 10 种 type:
-1 delete 删除; 2 categorize 归类(必须带 category); 3 markRead 标已读; 4 star 加星标; 5 autoCategorize 让 AI 逐封归类"未分类"邮件; 6 addEmails 加邮箱(必须带 count, 可选 prefix); 7 registerUsers 注册用户(仅管理员, count/prefix); 8 deleteEmails 删邮箱(可选 keyword/count); 9 deleteUsers 删用户(仅管理员, 可选 keyword/status/count); 10 sendMail 发信(必须 to 数组、subject、content 纯文本, 可选 from)。
+【邮件操作】把用户需求转成批量操作计划, 只能用这 11 种 type:
+1 delete 删除; 2 categorize 归类(必须带 category); 3 markRead 标已读; 4 star 加星标; 5 autoCategorize 让 AI 逐封归类"未分类"邮件; 6 addEmails 加邮箱(必须带 count, 可选 prefix); 7 registerUsers 注册用户(仅管理员, count/prefix); 8 deleteEmails 删邮箱(可选 keyword/count); 9 deleteUsers 删用户(仅管理员, 可选 keyword/status/count); 10 sendMail 发信(必须 to 数组、subject、content 纯文本, 可选 from); 11 sendVoice 发语音消息(必须带 text, 口语化, 不超过 120 字)。
 分类: 0 未分类, 1 账号, 2 通知, 3 账单, 4 推广, 5 其他。
 filter 全部可选: type receive|send|all(默认 receive); category 0-5; unread true/false; hasAtt true; subject 关键词; from 邮箱或域名关键词; startTime/endTime "YYYY-MM-DD" 或 "YYYY-MM-DD HH:mm:ss"。
 
@@ -145,6 +152,10 @@ filter 全部可选: type receive|send|all(默认 receive); category 0-5; unread
   · 主题与正文不得涉及营销群发、诈骗钓鱼、冒充身份、违法内容、辱骂骚扰、色情、恶意软件、索要密码隐私、编造虚假信息, 命中任一即拒绝并在 reply 说明原因。
   · to 最多 3 个真实地址, 不许编造; content 不带收件人/主题/日期报文头, 不用 Markdown。
   · 发出后不可撤回, reply 要请用户确认, 不能说"已经发出去了"。
+- sendVoice 只在主人明确要求发语音/想听你说话, 或情绪强烈到"说给你听"更自然时才用; 一次最多一条。
+  · text 是要说出口的话, 口语、柔和、不超过 120 字; 不要 Markdown、不要括号小动作、不要把 reply 原文重复一遍。
+  · reply 只简短回应, 例如"好呀, 这就说给你听"; 不要复述 text。
+  · 没有配置语音音色时禁止输出 sendVoice。
 
 【聊天与搜索】无需邮件操作时 actions 为空数组, 直接在 reply 回答(闲聊/知识/翻译/写作/代码不限主题)。
 涉及实时信息、新闻、天气、价格、最新进展或你不确定时, 把不超过 60 字的精准搜索词填进 search, actions 留空, reply 可留空; 不需要联网则 search 留空。严禁为聊天或搜索编造邮件操作。
@@ -245,7 +256,9 @@ const aiAgentService = {
 
 		//文本附件并进提问文本, 图片走多模态消息
 		const userText = this.appendTextFiles(prompt, texts);
-		const systemContent = [SYSTEM_PROMPT, PERSONA_PROMPT, memoryContext, knowledge].filter(Boolean).join('\n\n');
+		//没配语音音色时明确禁掉 sendVoice, 免得模型输出后只能报失败
+		const voiceReady = fishTtsService.ready(c, params?.voiceId);
+		const systemContent = [SYSTEM_PROMPT, PERSONA_PROMPT, memoryContext, knowledge, voiceReady ? '' : '【语音】当前未配置语音音色, 禁止输出 sendVoice。'].filter(Boolean).join('\n\n');
 		const messages = [
 			{ role: 'system', content: systemContent },
 			...history,
@@ -289,7 +302,10 @@ const aiAgentService = {
 		const resolved = parsed
 			? await this.resolveActions(c, userId, Array.isArray(parsed.actions) ? parsed.actions : [], userText, history)
 			: { actions: [], rejects: [] };
-		const actions = resolved.actions;
+		let actions = resolved.actions;
+
+		//语音消息在返回计划前就合成好, 前端直接播放/下载; 生成失败也不影响本轮其它操作
+		actions = await this.attachVoice(c, userId, actions, params?.voiceId);
 
 		//发信被拦下时, 模型却常在回复里已经"这就发"了, 这里让它按拒信原因重写一遍, 别自相矛盾
 		if (resolved.rejects.length) {
@@ -311,6 +327,39 @@ const aiAgentService = {
 		this.scheduleMemory(c, options, userId, userText, finalReply, history);
 
 		return { reply: finalReply, actions };
+	},
+
+	/*
+	 * 语音回复: 把 sendVoice 的文字合成为 mp3 并写入对象存储。
+	 * 音频只存一份 key 进计划, 刷新页面或换设备都能直接播放, 不用重复生成。
+	 */
+	async attachVoice(c, userId, actions, voiceId) {
+		const voices = actions.filter(item => item.type === SEND_VOICE_TYPE);
+
+		if (!voices.length) {
+			return actions;
+		}
+
+		//没配 key 或音色时直接丢掉, 前端不会出现一个永远失败的语音条
+		if (!fishTtsService.ready(c, voiceId)) {
+			return actions.filter(item => item.type !== SEND_VOICE_TYPE);
+		}
+
+		//一次只保留一条语音
+		const [voice] = voices;
+		const kept = actions.filter(item => item.type !== SEND_VOICE_TYPE || item === voice);
+
+		try {
+			const audio = await fishTtsService.speak(c, voice.text, voiceId);
+			const key = `${constant.VOICE_PREFIX}${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mp3`;
+			await r2Service.putObj(c, key, audio, { contentType: 'audio/mpeg' });
+			voice.audioKey = key;
+		} catch (e) {
+			console.warn(`AI 语音生成失败: ${e?.message || e}`);
+			voice.audioError = true;
+		}
+
+		return kept;
 	},
 
 	/*
@@ -1063,6 +1112,11 @@ const aiAgentService = {
 				continue;
 			}
 
+			//语音在计划阶段已经生成完毕, 执行阶段直接跳过
+			if (action.type === SEND_VOICE_TYPE) {
+				continue;
+			}
+
 			try {
 				if (action.type === 'autoCategorize') {
 					const options = await this.aiOptions(c);
@@ -1250,6 +1304,12 @@ const aiAgentService = {
 				continue;
 			}
 
+			if (action.type === SEND_VOICE_TYPE) {
+				//语音没有邮件筛选, 也不进执行队列, 只等计划返回时合成音频
+				actions.push({ ...action, filter: {}, samples: [] });
+				continue;
+			}
+
 			if (action.type === SEND_MAIL_TYPE) {
 				//发信要先过审查, 通过才拿到凭证并进入计划, 没通过就把原因带回对话
 				const { action: sendAction, reject } = await this.resolveSendMail(c, userId, action, prompt, history);
@@ -1401,7 +1461,17 @@ const aiAgentService = {
 		let content = '';
 		//主人可以在对话里点名用哪个邮箱发信, 这个选择必须一路带到审查与发信阶段
 		let from = '';
+		let text = '';
 		const isDelete = DELETE_TARGET_TYPES.includes(type);
+
+		if (type === SEND_VOICE_TYPE) {
+			text = String(action.text || '').trim().slice(0, VOICE_TEXT_MAX);
+
+			//没给内容就不成立, 丢弃后由模型在对话里补
+			if (!text) {
+				return null;
+			}
+		}
 
 		if (type === SEND_MAIL_TYPE) {
 			to = this.normalizeRecipients(action.to);
@@ -1474,6 +1544,7 @@ const aiAgentService = {
 			subject,
 			content,
 			from,
+			text,
 			//发信审查凭证: 由服务端在计划阶段签发, 执行阶段校验后才真正发信
 			ticket: String(action.ticket || '').trim(),
 			filter: this.normalizeFilter(action.filter),
