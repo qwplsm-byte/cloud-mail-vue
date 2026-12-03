@@ -21,6 +21,13 @@ export default {
 			 return await r2Service.toObjResp({ env, req }, url.pathname.substring(1));
 		 }
 
+		//对象存储直链: /oss/<key>(AI 语音等), 必须在这里直接流式返回
+		//否则会落到下面的静态资源回退, <audio> 拿到的是 index.html, 播放与时长全部失效
+		if (url.pathname.startsWith('/oss/')) {
+			const obj = await r2Service.toObjResp({ env, req }, url.pathname.substring('/oss/'.length));
+			return obj || new Response('Not Found', { status: 404 });
+		}
+
 		return env.assets.fetch(req);
 	},
 	email: email,
