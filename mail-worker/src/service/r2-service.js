@@ -143,6 +143,15 @@ const r2Service = {
 
 		const storageType = await this.storageType(c);
 
+		//S3 存储的对象必须走 S3 读取, 否则附件/网盘文件会全部读不到
+		if (storageType === 'S3') {
+			try {
+				return await s3Service.getObj(c, key);
+			} catch (e) {
+				return await kvObjService.getObj(c, key);
+			}
+		}
+
 		if (storageType !== 'R2' || !c.env?.r2) {
 			return await kvObjService.getObj(c, key);
 		}
