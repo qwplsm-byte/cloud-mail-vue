@@ -467,6 +467,7 @@ import {
   aiThinkingOptions
 } from "@/request/ai.js";
 import {useUserStore} from "@/store/user.js";
+import {buildOssUrl} from "@/utils/oss-url.js";
 import i18n from "@/i18n/index.js";
 import Live2DView from "./Live2DView.vue";
 import {
@@ -1168,9 +1169,9 @@ function voiceActions(msg) {
   return (msg.plan || []).filter(action => isVoiceAction(action))
 }
 
-//音频存在对象存储, /oss/ 由 worker 直接流式返回, 同源可直接播放
+//音频存在对象存储, 后端 /oss/* 路由挂在 /api 下, 地址必须带上 API 基础路径才能播放/下载
 function voiceUrl(action) {
-  return action && action.audioKey ? '/oss/' + action.audioKey : ''
+  return action ? buildOssUrl(import.meta.env.VITE_BASE_URL, action.audioKey) : ''
 }
 
 function voiceName(action) {
