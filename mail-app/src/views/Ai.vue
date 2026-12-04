@@ -396,11 +396,13 @@ onMounted(async () => {
     const rows = ((data && data.messages) || [])
       .filter(m => m.role === 'user' || m.role === 'assistant')
       .map(fromSaved)
-    // 上次退出时还没成功同步到服务端的会话, 直接用本地镜像恢复, 避免记录回退
+    // 以服务端为准, 再把镜像里尚未同步上去的尾部消息补回来(只追加, 不覆盖已有记录)
     const mirror = readMirror()
-    const restored = mirror && mirror.pending && mirror.messages.length
-      ? mirror.messages.map(fromSaved)
-      : rows
+    let restored = rows
+    if (mirror && mirror.pending && mirror.messages.length) {
+      const seen = new Set(rows.map(m => m.id))
+      restored = rows.concat(mirror.messages.map(fromSaved).filter(m => !seen.has(m.id)))
+    }
     // 若历史还没回来用户就已发消息，不能覆盖本地内容
     if (!messages.value.length) messages.value = restored
     scrollSoon()
@@ -621,6 +623,8 @@ async function send() {
   } finally {
     placeholder.pending = false
     busy.value = false
+    // 回复一旦生成就立刻同步进本地镜像(不等 watch 的微任务), 避免退出瞬间丢回答
+    writeMirror(true)
     scrollSoon()
     save()
   }
@@ -642,6 +646,7 @@ async function run(msg, action) {
     live2dReact(SAD_STATES)
   } finally {
     msg.executing = false
+    writeMirror(true)
     save()
   }
 }
@@ -682,7 +687,11 @@ let retryTimer = null
  */
 const mirrorKey = () => 'ai_chat_mirror_' + (store.accountId || 0)
 
+//镜像写入计数: 网络保存返回时若已产生新变化, 不能把 pending 误标成已同步
+let mirrorVersion = 0
+
 function writeMirror(pending) {
+  if (pending) mirrorVersion++
   try {
     localStorage.setItem(mirrorKey(), JSON.stringify({ pending, at: Date.now(), messages: savePayload() }))
   } catch (e) {
@@ -724,9 +733,11 @@ async function save() {
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null }
   const payload = savePayload()
   if (!payload.length) return
+  const version = mirrorVersion
   try {
     await aiChatSave(payload)
-    writeMirror(false)
+    // 请求期间又有新消息进来时, 镜像继续保持 pending, 等下一轮再标已同步
+    if (mirrorVersion === version) writeMirror(false)
   } catch (e) {
     // 保存失败不能静默丢弃: 稍后重试, 网络恢复后仍能补上
     if (retryTimer) clearTimeout(retryTimer)
