@@ -5,6 +5,7 @@ import {
   aiMemory, aiMemorySave, aiMemoryRemove, aiMemoryClear, aiMemorySaveProfile, ossFile
 } from '../api/index.js'
 import { apiBase } from '../api/http.js'
+import { store } from '../store.js'
 import { registerBack, unregisterBack } from '../utils/back.js'
 import { toast } from '../toast.js'
 import { saveBlob } from '../utils/file.js'
@@ -392,33 +393,33 @@ onMounted(async () => {
 
   try {
     const data = await aiChatHistory()
-    const rows = (data && data.messages) || []
+    const rows = ((data && data.messages) || [])
+      .filter(m => m.role === 'user' || m.role === 'assistant')
+      .map(fromSaved)
+    // 上次退出时还没成功同步到服务端的会话, 直接用本地镜像恢复, 避免记录回退
+    const mirror = readMirror()
+    const restored = mirror && mirror.pending && mirror.messages.length
+      ? mirror.messages.map(fromSaved)
+      : rows
     // 若历史还没回来用户就已发消息，不能覆盖本地内容
-    if (!messages.value.length) {
-      messages.value = rows
-        .filter(m => m.role === 'user' || m.role === 'assistant')
-        .map(m => ({
-          id: m.id,
-          role: m.role,
-          content: m.content || '',
-          actions: (m.plan && m.plan.actions) || [],
-          results: m.results || [],
-          sources: m.sources || [],
-          status: m.status || 'done',
-          loading: false
-        }))
-    }
+    if (!messages.value.length) messages.value = restored
     scrollSoon()
   } catch (e) { /* 首次登录/无历史时忽略 */ }
   historyReady.value = true
+  // 镜像里有未落盘的内容, 立刻补存一次
+  const pendingMirror = readMirror()
+  if (pendingMirror && pendingMirror.pending) save()
 
   document.addEventListener('visibilitychange', onVisibility)
   window.addEventListener('pagehide', flushSave)
+  // 供 Android 壳在 onPause 时主动催一次落盘
+  window.__aiFlush = flushSave
 })
 
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', onVisibility)
   window.removeEventListener('pagehide', flushSave)
+  if (window.__aiFlush === flushSave) delete window.__aiFlush
   flushSave()
 })
 
@@ -675,12 +676,57 @@ function savePayload() {
 let saveTimer = null
 let retryTimer = null
 
+/* ---------------- 本地镜像 ----------------
+ * 退出 App 时网络请求可能来不及完成(WebView 被回收), 造成最后一次对话丢失。
+ * 这里在每次变化时同步写一份到 localStorage, 下次启动用它补回来再重存。
+ */
+const mirrorKey = () => 'ai_chat_mirror_' + (store.accountId || 0)
+
+function writeMirror(pending) {
+  try {
+    localStorage.setItem(mirrorKey(), JSON.stringify({ pending, at: Date.now(), messages: savePayload() }))
+  } catch (e) {
+    // 超出配额时放弃镜像, 服务端保存仍然生效
+  }
+}
+
+function readMirror() {
+  try {
+    const data = JSON.parse(localStorage.getItem(mirrorKey()) || 'null')
+    return data && Array.isArray(data.messages) ? data : null
+  } catch (e) {
+    return null
+  }
+}
+
+function dropMirror() {
+  try {
+    localStorage.removeItem(mirrorKey())
+  } catch (e) { /* 忽略 */ }
+}
+
+// 服务端与镜像使用同一种结构(plan.actions), 统一还原成页面消息
+function fromSaved(m) {
+  return {
+    id: m.id,
+    role: m.role,
+    content: m.content || '',
+    actions: (m.plan && m.plan.actions) || [],
+    results: m.results || [],
+    sources: m.sources || [],
+    status: m.status || 'done',
+    loading: false,
+    searchFailed: !!m.searchFailed
+  }
+}
+
 async function save() {
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null }
   const payload = savePayload()
   if (!payload.length) return
   try {
     await aiChatSave(payload)
+    writeMirror(false)
   } catch (e) {
     // 保存失败不能静默丢弃: 稍后重试, 网络恢复后仍能补上
     if (retryTimer) clearTimeout(retryTimer)
@@ -691,6 +737,8 @@ async function save() {
 // 深度监听 + 防抖: 任何消息变化都会触发增量保存
 function scheduleSave() {
   if (!historyReady.value) return
+  // 先同步落本地, 再防抖走网络
+  writeMirror(true)
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = setTimeout(() => { saveTimer = null; save() }, 600)
 }
@@ -706,6 +754,7 @@ async function clearAll() {
   if (!await confirmDialog({ title: '清空对话', message: '清空全部对话？', okText: '清空', danger: true })) return
   try {
     await aiChatClear()
+    dropMirror()
     messages.value = []
     live2dClear()
     toast('已清空')
