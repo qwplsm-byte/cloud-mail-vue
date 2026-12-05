@@ -22,7 +22,7 @@ const exclude = [
 	'/oauth'
 ];
 
-const requirePerms = [
+export const requirePerms = [
 	'/email/send',
 	'/email/delete',
 	'/account/list',
@@ -42,6 +42,8 @@ const requirePerms = [
 	'/allEmail/latest',
 	'/setting/setBackground',
 	'/setting/deleteBackground',
+	'/setting/setLayoutBackground',
+	'/setting/deleteLayoutBackground',
 	'/setting/presignUpload',
 	'/setting/set',
 	'/setting/query',
@@ -64,7 +66,7 @@ const requirePerms = [
 	'/regKey/history'
 ];
 
-const premKey = {
+export const premKey = {
 	'email:delete': ['/email/delete'],
 	'email:send': ['/email/send'],
 	'account:add': ['/account/add'],
@@ -85,7 +87,7 @@ const premKey = {
 	'all-email:query': ['/allEmail/list','/allEmail/latest'],
 	'all-email:delete': ['/allEmail/delete','/allEmail/batchDelete'],
 	'setting:query': ['/setting/query'],
-	'setting:set': ['/setting/set', '/setting/setBackground','/setting/deleteBackground','/setting/presignUpload','/setting/setBlacklist','/setting/testAi'],
+	'setting:set': ['/setting/set', '/setting/setBackground','/setting/deleteBackground','/setting/setLayoutBackground','/setting/deleteLayoutBackground','/setting/presignUpload','/setting/setBlacklist','/setting/testAi'],
 	'analysis:query': ['/analysis/echarts'],
 	'reg-key:add': ['/regKey/add'],
 	'reg-key:query': ['/regKey/list','/regKey/history'],
@@ -168,7 +170,7 @@ app.use('*', async (c, next) => {
 	return await next();
 });
 
-function permKeyToPaths(permKeys) {
+export function permKeyToPaths(permKeys) {
 
 	const paths = [];
 
