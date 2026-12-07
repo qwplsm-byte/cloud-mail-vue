@@ -60,6 +60,9 @@ export async function email(message, env, ctx) {
 
 		const email = await PostalMime.parse(content);
 
+		//部分邮件(退信/系统通知等)可能没有 From 头, 直接取 email.from.address 会让整个收件流程抛错
+		const fromAddress = email.from?.address || '';
+		const fromName = email.from?.name || emailUtils.getName(fromAddress);
 
 		const blockFlag = checkBlock(blackSubject, blackContent, blackFrom, email);
 
@@ -97,7 +100,7 @@ export async function email(message, env, ctx) {
 				return;
 			}
 
-			if(roleService.isBanEmail(banEmail, email.from.address)) {
+			if(roleService.isBanEmail(banEmail, fromAddress)) {
 				message.setReject('The recipient is disabled from receiving emails.');
 				return;
 			}
@@ -115,8 +118,8 @@ export async function email(message, env, ctx) {
 		const params = {
 			toEmail: message.to,
 			toName: toName,
-			sendEmail: email.from.address,
-			name: email.from.name || emailUtils.getName(email.from.address),
+			sendEmail: fromAddress,
+			name: fromName,
 			subject: email.subject,
 			code: meta.code,
 			billAmount: meta.amount,
@@ -167,14 +170,15 @@ export async function email(message, env, ctx) {
 		emailRow = await emailService.completeReceive({ env }, account ? emailConst.status.RECEIVE : emailConst.status.NOONE, emailRow.emailId);
 
 		//AI 邮件聊天: 新邮件交给爱蜜莉雅自己判断要不要回; 只有落进她邮箱主人的账号才会真的回, 由服务里判定
-		if (account && aiMailStatus) {
+		//没有发件人的邮件无从回复, 直接跳过, 避免拿着空地址去发信
+		if (account && aiMailStatus && fromAddress) {
 			ctx.waitUntil(
 				aiAgentService.autoReplyMail({ env }, {
 					account,
 					userId: account.userId,
 					emailId: emailRow.emailId,
-					fromEmail: email.from.address,
-					fromName: email.from.name,
+					fromEmail: fromAddress,
+					fromName: fromName,
 					subject: email.subject,
 					text: email.text || htmlToText(email.html),
 					headers: message.headers
@@ -259,6 +263,7 @@ function checkBlock(blackSubjectStr, blackContentStr, blackFromStr, email) {
 	const blackFromList = blackFromStr ? blackFromStr.split(',') : []
 	const blackContentList = blackContentStr ? blackContentStr.split(',') : []
 	const blackSubjectList = blackSubjectStr ? blackSubjectStr.split(',') : []
+	const fromAddress = email.from?.address || '';
 
 	for (const blackSubject of blackSubjectList) {
 		if (email.subject?.includes(blackSubject)) {
@@ -273,7 +278,7 @@ function checkBlock(blackSubjectStr, blackContentStr, blackFromStr, email) {
 	}
 
 	for (const blackFrom of blackFromList) {
-		if (email.from.address === blackFrom || emailUtils.getDomain(email.from.address) === blackFrom) {
+		if (fromAddress === blackFrom || emailUtils.getDomain(fromAddress) === blackFrom) {
 			return true
 		}
 	}

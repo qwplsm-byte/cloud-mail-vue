@@ -143,6 +143,20 @@ const r2Service = {
 
 		const storageType = await this.storageType(c);
 
+		//S3 部署下对象只存在 S3, 不能回落到 KV; 对象不存在时返回 null 交由调用方处理
+		if (storageType === 'S3') {
+			try {
+				return await s3Service.getObj(c, key);
+			} catch (e) {
+				const status = e?.$metadata?.httpStatusCode;
+				const code = e?.name || e?.Code;
+				if (status === 404 || code === 'NoSuchKey' || code === 'NotFound') {
+					return null;
+				}
+				throw e;
+			}
+		}
+
 		if (storageType !== 'R2' || !c.env?.r2) {
 			return await kvObjService.getObj(c, key);
 		}

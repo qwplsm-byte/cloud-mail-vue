@@ -882,14 +882,15 @@ function messageTime(item) {
   return Number.isFinite(value) ? value : 0
 }
 
-//服务端记录为准, 本地正在请求中的消息优先, 本地独有的追加在末尾
-function mergeMessages(local, remote) {
+//服务端记录为准, 本地正在请求中或尚未保存的改动优先, 本地独有的追加在末尾
+function mergeMessages(local, remote, dirtyIds) {
   const merged = []
   const seen = new Set()
 
   for (const item of remote) {
     const mine = local.find(entry => entry.id === item.id)
-    merged.push(mine && mine.loading ? mine : item)
+    //本地有未提交的改动时不能被服务端旧快照覆盖, 否则改动会永久丢失
+    merged.push(mine && (mine.loading || dirtyIds.has(item.id)) ? mine : item)
     seen.add(item.id)
   }
 
@@ -969,9 +970,17 @@ async function loadMessages({ migrate = true } = {}) {
       }
     }
 
-    messages.value = mergeMessages(messages.value, list)
-    //服务端已存的内容不必再回写
-    list.forEach(item => savedSnapshot.set(item.id, snapshotOf(item)))
+    //先记下本地尚未提交的改动, 合并时保留它们, 避免被服务端旧记录覆盖后不再回写
+    const dirtyIds = new Set(
+      messages.value
+        .filter(item => savedSnapshot.get(item.id) !== snapshotOf(item))
+        .map(item => item.id)
+    )
+    messages.value = mergeMessages(messages.value, list, dirtyIds)
+    //服务端已存且没有被本地改动覆盖的内容不必再回写
+    list.forEach(item => {
+      if (!dirtyIds.has(item.id)) savedSnapshot.set(item.id, snapshotOf(item))
+    })
   } catch (e) {
     //拉取失败保持当前对话, 不影响页面使用
   } finally {
