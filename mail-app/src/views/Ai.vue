@@ -7,6 +7,7 @@ import {
 import { apiBase } from '../api/http.js'
 import { store } from '../store.js'
 import { registerBack, unregisterBack } from '../utils/back.js'
+import { isRunnableMessage, mergeRestored } from '../utils/ai-chat-state.js'
 import { toast } from '../toast.js'
 import { saveBlob } from '../utils/file.js'
 import { confirmDialog, pickDialog } from '../ui/dialog.js'
@@ -396,12 +397,11 @@ onMounted(async () => {
     const rows = ((data && data.messages) || [])
       .filter(m => m.role === 'user' || m.role === 'assistant')
       .map(fromSaved)
-    // 以服务端为准, 再把镜像里尚未同步上去的尾部消息补回来(只追加, 不覆盖已有记录)
+    // 通过服务端记录与镜像合并恢复: 同一 id 用镜像的最新版本, 镜像独有的未同步尾部补在最后
     const mirror = readMirror()
     let restored = rows
     if (mirror && mirror.pending && mirror.messages.length) {
-      const seen = new Set(rows.map(m => m.id))
-      restored = rows.concat(mirror.messages.map(fromSaved).filter(m => !seen.has(m.id)))
+      restored = mergeRestored(rows, mirror.messages, fromSaved)
     }
     // 若历史还没回来用户就已发消息，不能覆盖本地内容
     if (!messages.value.length) messages.value = restored
@@ -631,7 +631,8 @@ async function send() {
 }
 
 async function run(msg, action) {
-  if (!action || msg.executing || msg.executed) return
+  // 只有待执行状态才允许执行: 重启后 executed 会丢失, 必须用落库的 status 兜底, 防止重复执行删除/建号等操作
+  if (!action || !isRunnableMessage(msg)) return
   msg.executing = true
   live2dHold('加载')
   try {
@@ -642,7 +643,8 @@ async function run(msg, action) {
     live2dReact(HAPPY_STATES)
   } catch (e) {
     msg.results = (msg.results || []).concat([{ success: false, message: e.message || '执行失败' }])
-    msg.status = 'error'
+    // 保持待执行状态, 失败后仍可重试
+    msg.status = 'pending'
     live2dReact(SAD_STATES)
   } finally {
     msg.executing = false
@@ -989,7 +991,7 @@ async function saveProfile() {
             </template>
             <div v-else class="voice-fail">{{ v.audioError || '这次语音没生成成功，稍后再试试。' }}</div>
           </div>
-          <div v-if="opActions(m).length && !m.executed" class="actions">
+          <div v-if="opActions(m).length && !m.executed && m.status === 'pending'" class="actions">
             <div v-for="(a, i) in opActions(m)" :key="i" class="act">
               <span>{{ a.description || a.type }}</span>
               <button class="go" :disabled="m.executing || m.error" @click="run(m, a)">
